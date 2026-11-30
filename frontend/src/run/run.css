@@ -20,7 +20,12 @@
 .rn-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .rn-side-left { grid-area: left; } .rn-side-right { grid-area: right; }
 .rn-view { grid-area: view; position: relative; min-height: 0; border: calc(6px * var(--px)) solid transparent; border-image: var(--ui-view, url("/art/ui/frame-view.png")) 10 / calc(10px * var(--px)) stretch; background: #05030a; background-clip: padding-box; filter: drop-shadow(0 calc(2px * var(--px)) 0 #05030a); }
-.rn-console { grid-area: console; display: grid; grid-template-columns: minmax(220px, 1fr) minmax(460px, 1.9fr); gap: 8px; height: clamp(226px, 31vh, 270px); min-height: 0; }
+/* The console is at least its usual height but grows to fit your options: the floor status row (gold, modifiers,
+   rank-up) wraps to a second line in a narrow dock (a party with a column on each side), and a fixed height pushed the
+   bottom row of skill buttons out of sight at some window sizes. The viewport above takes whatever height is left. */
+.rn-console { grid-area: console; display: grid; grid-template-columns: minmax(220px, 1fr) minmax(460px, 1.9fr); gap: 8px; height: auto; min-height: clamp(226px, 31vh, 270px); }
+/* The log scrolls inside whatever height the options need, so a long fight never makes the console taller. */
+.rn-console > .rn-log { contain: size; }
 
 /* ---------- viewport ---------- */
 /* The enemy intents ride over the floor at the bottom of the drawing, capped at INTENT_BAND (24%) of the scene so
@@ -147,7 +152,12 @@ button.rn-card { cursor: pointer; background: none; }
 
 /* ---------- command dock ---------- */
 .rn-command { overflow: hidden; }
-.rn-combat, .rn-context { display: flex; flex-direction: column; gap: 6px; min-height: 100%; }
+/* Fill the space the floor status row leaves (the dock is a flex column). min-height: 100% here made the options as
+   tall as the whole dock, so whenever the status row showed, the bottom row of skill buttons fell out of sight. The
+   combat options never shrink below their content; the context options shrink so their list can scroll. */
+.rn-combat, .rn-context { display: flex; flex-direction: column; gap: 6px; }
+.rn-combat { flex: 1 0 auto; }
+.rn-context { flex: 1 1 auto; min-height: 0; }
 .rn-context-scroll { min-height: 0; flex: 1; overflow: hidden; }
 .rn-context-scroll .rn-choices { min-height: 0; flex: 1; overflow-y: auto; align-content: start; padding: 2px 4px 4px 0; scrollbar-width: thin; scrollbar-color: #5d5478 var(--pit); overscroll-behavior: contain; }
 .rn-context h2 { font-size: 14px; }
@@ -260,7 +270,7 @@ button.rn-card { cursor: pointer; background: none; }
 @media (min-width: 1900px) and (min-height: 1000px) {
   .rn-screen { --side: 232px; }
   .rn-screen > .px-topbar, .rn-board, .rn-screen .px-tree { zoom: 1.5; }
-  .rn-console { height: 232px; }
+  .rn-console { min-height: 232px; }
 }
 @media (min-width: 2540px) and (min-height: 1380px) {
   .rn-screen > .px-topbar, .rn-board, .rn-screen .px-tree { zoom: 2; }
@@ -278,7 +288,7 @@ button.rn-card { cursor: pointer; background: none; }
   .rn-side { display: contents; }
   .rn-view, .rn-console { grid-area: auto; grid-column: 1 / -1; }
   .rn-view { grid-row: 1; }
-  .rn-console { grid-row: 3; display: flex; flex-direction: column; gap: 5px; height: auto; }
+  .rn-console { grid-row: 3; display: flex; flex-direction: column; gap: 5px; height: auto; min-height: 0; }
 
 
   /* party strip: portrait with badges over it, health under it */

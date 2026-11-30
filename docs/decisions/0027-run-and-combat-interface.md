@@ -64,6 +64,10 @@ the scene.
 
 **Scale.** The run screen uses the interface kit at 2x. On screens of at least 1900x1000 the whole board is zoomed
 1.5x (art lands on 3x), and 2x from 2540x1380, so text and art grow together and stay on the pixel grid.
+The console under the viewport has a minimum height (`clamp(226px, 31vh, 270px)`, 232px when zoomed), not a fixed
+one: it grows to fit your options and the viewport gives up the difference. The log is size-contained so it scrolls
+rather than growing the console. A fixed height clipped the bottom row of skill buttons at some window sizes once the
+floor status row (gold, modifiers, rank-up) wrapped to two lines in a party's narrower dock.
 
 **Polling.** Snapshot polling runs every 750 ms during combat (1500 ms otherwise), because a round that ends at its
 deadline is only revealed by a snapshot.
