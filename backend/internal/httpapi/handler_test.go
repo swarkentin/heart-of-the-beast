@@ -371,14 +371,28 @@ func TestCoopCombatWaitsForPartyAndResolvesThroughHTTP(t *testing.T) {
 	if err := json.Unmarshal(hostAction.Body.Bytes(), &resolved); err != nil {
 		t.Fatal(err)
 	}
-	// Both Strikes land together. Critical hits may add damage, so assert at least the
-	// base damage from both actions while ensuring the entry guard survives.
+	// Both Strikes land together, in round 1. Critical hits are rolled from the run seed and player IDs, which differ
+	// on every run, and can add damage: two crits may even finish the entry guard. So assert that both players acted
+	// in the same resolution and the guard took at least two base Strikes, then that the fight moved on as it should.
+	actors := map[string]bool{}
+	for _, event := range resolved.Run.LastCombatEvents {
+		if event.Round == 1 && event.ActorID != "" {
+			actors[event.ActorID] = true
+		}
+	}
+	if len(actors) != 2 {
+		t.Fatalf("both party actions should resolve together in round 1, got actors %v in %+v", actors, resolved.Run.LastCombatEvents)
+	}
 	maxExpectedHealth := entryEnemy.Health - 2*game.PlayerStrikeDamage
 	if maxExpectedHealth <= 0 {
 		t.Fatalf("test assumes the entry enemy survives two base Strikes, health=%d", entryEnemy.Health)
 	}
-	if got := resolved.Run.Rooms["d1-entry"].Encounter.Enemies[0].Health; resolved.Run.Phase != game.PhaseCombat || got <= 0 || got > maxExpectedHealth || resolved.Run.CombatRound.Number != 2 {
-		t.Fatalf("both party actions should resolve together: phase=%s enemy health=%d max expected %d", resolved.Run.Phase, got, maxExpectedHealth)
+	got := resolved.Run.Rooms["d1-entry"].Encounter.Enemies[0].Health
+	if got > maxExpectedHealth {
+		t.Fatalf("both Strikes should land: enemy health=%d max expected %d", got, maxExpectedHealth)
+	}
+	if got > 0 && (resolved.Run.Phase != game.PhaseCombat || resolved.Run.CombatRound == nil || resolved.Run.CombatRound.Number != 2) {
+		t.Fatalf("a surviving guard should face round 2: phase=%s round=%+v", resolved.Run.Phase, resolved.Run.CombatRound)
 	}
 }
 
