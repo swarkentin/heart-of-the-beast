@@ -1,0 +1,4 @@
+/* The opt-in 3D scene sits under the scene's SVG, which stays on top for nameplates, intents and click targets. */
+.rn-scene-3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.rn-scene-art-over { position: relative; }
+.px-graphics-toggle[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #7dffd9; }

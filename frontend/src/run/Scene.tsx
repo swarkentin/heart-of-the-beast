@@ -1,6 +1,6 @@
 import type { ApiCombatEvent } from "../api";
 import type { TraitTag } from "./traits.ts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Skill } from "../combatAbilities";
 import { EnemyStage, type PartyImpact, type SelfCue } from "../monsters/EnemyStage";
 import { useReducedMotion } from "../monsters/hooks";
@@ -9,6 +9,9 @@ import type { StageEnemy } from "../monsters/types";
 import { RoomBackdrop, ScenePropsLayer, type BackdropRef, type SceneProps } from "../scenes";
 import { Icon, heroArt } from "../lobby";
 import type { PartyMember } from "./party";
+import { SceneBridge, SceneBridgeContext } from "../world3d/bridge";
+import { useGraphicsMode } from "../world3d/graphics";
+import { World3DCanvas } from "../world3d/World3DCanvas";
 
 /** intentMove names the telegraphed move; intentEffect is what it does ("5 DMG · HEALS 2"), empty when no move is ready. */
 export type SceneEnemy = StageEnemy & { intentMove: string; intentEffect: string; intentTarget: string; interruptible: boolean; traits: TraitTag[] };
@@ -30,13 +33,26 @@ export function Scene({ view, roomId, roomName, backdrop, props, keeper, sales, 
   const armsCue = useRef<((cue: SelfCue) => void) | null>(null);
   const [armsActive, setArmsActive] = useState(false);
   const art = useRef<SVGSVGElement>(null);
+  // The opt-in 3D scene (ADR 0044): a WebGL room under this SVG. The SVG keeps the nameplates, intents, damage
+  // numbers and click targets; the sprites, backdrop and effects it would have drawn go to the 3D world instead.
+  const [graphics] = useGraphicsMode();
+  const [failed3d, setFailed3d] = useState(false);
+  const bridge = useMemo(() => (graphics === "3d" && !failed3d ? new SceneBridge() : null), [graphics, failed3d]);
+  const live3d = useSyncExternalStore(bridge?.subscribe ?? noSubscribe, bridge?.getReady ?? notReady, notReady);
+  if (bridge) {
+    bridge.view = view;
+    bridge.reduced = reduced;
+    bridge.room = { id: roomId, themeId: backdrop.themeId || "catacombs", kind: backdrop.kind };
+    bridge.heroes = party.map(member => ({ id: member.id, classId: member.classId, tier: member.skin?.tier ?? 3, variant: member.skin?.variant ?? "heraldic", alive: member.alive }));
+  }
   // A short, stepped screen shake for crunchy hits and blocks. Animated in place so nothing in the scene remounts.
   const onShake = useCallback((strength: number) => {
+    if (bridge?.ready) { bridge.shake(strength); return; }
     const el = art.current;
     if (!el || strength <= 0 || reduced || typeof el.animate !== "function") return;
     const d = 4 + strength * 4;
     el.animate([{ transform: "translate(0,0)" }, { transform: `translate(${-d}px,${d / 2}px)` }, { transform: `translate(${d}px,${-d / 2}px)` }, { transform: `translate(${-d / 2}px,0)` }, { transform: "translate(0,0)" }], { duration: 120 + strength * 50, easing: "steps(4, end)" });
-  }, [reduced]);
+  }, [reduced, bridge]);
   // A step through a doorway (ADR 0039): the new room comes up out of the dark with a slight push-in, in a few
   // stepped frames, rather than cutting. Not on the first room shown, and not for players who ask for less motion.
   const shownRoom = useRef(roomId);
@@ -45,16 +61,20 @@ export function Scene({ view, roomId, roomName, backdrop, props, keeper, sales, 
     shownRoom.current = roomId;
     const el = art.current;
     if (!el || reduced || typeof el.animate !== "function") return;
+    // In 3D the camera walks through the doorway; the overlay waits until it arrives.
+    if (bridge?.ready) { el.animate([{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }], { duration: 900, easing: "ease-out" }); return; }
     el.animate([{ filter: "brightness(.15)", transform: "scale(1.04)" }, { filter: "brightness(1)", transform: "scale(1)" }], { duration: 320, easing: "steps(5, end)" });
-  }, [roomId, reduced]);
+  }, [roomId, reduced, bridge]);
   const self = useMemo(() => player ? { id: player.id, skills, palm: ARMS_PALM, onCue: (cue: SelfCue) => armsCue.current?.(cue) } : undefined, [player?.id, skills]);
   const sheet = "/art/first-person/" + (player?.classId ?? "bulwark") + "/t" + (player?.skin?.tier ?? 1) + "-" + (player?.skin?.variant ?? "heraldic") + ".png";
-  return <div className={"rn-scene rn-scene-" + view}>
+  return <div className={"rn-scene rn-scene-" + view + (live3d ? " rn-scene-3d-on" : "")}>
     <div className="rn-scene-stage">
-      <svg ref={art} className="rn-scene-art" viewBox="0 0 1100 620" role="img" aria-label={(view === "player" ? "First-person view of " : "Party view of ") + roomName}>
-        <RoomBackdrop {...backdrop} view={view === "player" ? "first" : "cinema"} />
+      {bridge ? <World3DCanvas bridge={bridge} onFail={() => setFailed3d(true)} /> : null}
+      <SceneBridgeContext.Provider value={bridge}>
+      <svg ref={art} className={"rn-scene-art" + (bridge ? " rn-scene-art-over" : "")} viewBox="0 0 1100 620" role="img" aria-label={(view === "player" ? "First-person view of " : "Party view of ") + roomName}>
+        {live3d ? null : <RoomBackdrop {...backdrop} view={view === "player" ? "first" : "cinema"} />}
         <ScenePropsLayer props={props} keeper={keeper} sales={sales} keeperX={view === "player" ? 550 : 290} />
-        {view !== "player" ? <g aria-hidden="true">{party.map((member, index) => {
+        {view !== "player" && !live3d ? <g aria-hidden="true">{party.map((member, index) => {
           // The party as the spectator sees it: each hero's resting (or fallen) frame, at 3x, standing in a row.
           const x = 550 + (index - (party.length - 1) / 2) * 120;
           return <g key={member.id}>
@@ -67,6 +87,7 @@ export function Scene({ view, roomId, roomName, backdrop, props, keeper, sales, 
         <EnemyStage key={roomId} view={view} enemies={enemies} events={events} target={onTarget ? target : undefined} onTarget={onTarget} onPartyImpact={onPartyImpact} self={view === "player" ? self : undefined} />
         {view === "player" && player ? <FirstPersonArms sheet={sheet} classId={player.classId} cueRef={armsCue} onShake={onShake} onActive={setArmsActive} reduced={reduced} /> : null}
       </svg>
+      </SceneBridgeContext.Provider>
       {/* Over the floor at the bottom of the drawing (see INTENT_BAND): never over a nameplate, never resizing the room. */}
       {living.length > 0 ? <ul className={"rn-threats" + (living.length >= 2 ? " rn-threats-multi" : "") + (armsActive ? " rn-threats-dim" : "")} aria-label="Enemy intentions">{living.map(enemy => {
         const body = <><Icon id={enemy.interruptible ? "control" : "threat"} size={1} /><span><b>{enemy.name}</b><i><span className="rn-intent-move">{enemy.intentMove}{enemy.intentEffect ? " · " : ""}</span>{enemy.intentEffect}</i><small>{enemy.intentTarget}</small>{enemy.interruptible || enemy.traits.length > 0 ? <em className="rn-traits">{enemy.interruptible ? <span className="rn-trait rn-trait-interrupt" title="An interrupt skill cancels this move">⚡ INTERRUPT</span> : null}{enemy.traits.map(tag => <span key={tag.id} className={"rn-trait rn-trait-" + tag.tone} title={tag.rule}>{tag.label}</span>)}</em> : null}</span></>;
@@ -78,3 +99,6 @@ export function Scene({ view, roomId, roomName, backdrop, props, keeper, sales, 
     </div>
   </div>;
 }
+
+const noSubscribe = () => () => {};
+const notReady = () => false;

@@ -5,9 +5,8 @@
 import { deflateSync } from "node:zlib";
 
 // ---------- colour ----------
-export const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-export const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
-export const toHex = (c) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+import { hex, mix, toHex } from "./color.mjs";
+export { hex, mix, toHex };
 
 /** Build a 5-tone ramp. Shadows drift toward theme.shadow, lights toward theme.light. */
 export function ramp(base, theme = {}) {
