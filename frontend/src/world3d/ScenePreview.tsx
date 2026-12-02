@@ -31,7 +31,12 @@ export function ScenePreview() {
   const [view, setView] = useState<"player" | "cast">("player");
   const [count, setCount] = useState(3);
   const [boss, setBoss] = useState(false);
-  const [room, setRoom] = useState(1);
+  const [roomId, setRoomId] = useState("preview-1");
+  const [exitCount, setExitCount] = useState(2);
+  const [exitsOpen, setExitsOpen] = useState(false);
+  const [votes, setVotes] = useState<Record<string, number>>({});
+  const [myExit, setMyExit] = useState<string | undefined>();
+  const [ambush, setAmbush] = useState(false);
   const [events, setEvents] = useState<ApiCombatEvent[]>([]);
   const [hp, setHp] = useState<Record<string, number>>({});
   const [target, setTarget] = useState("e0");
@@ -47,10 +52,12 @@ export function ScenePreview() {
       return {
         id, name: cr.name + (pool.length < n && i >= pool.length ? " II" : ""), hp: hp[id] ?? max, maxHp: max, x: enemyX("player", n, i), sprite: `${themeId}/${cr.id}`,
         rawIntent: (hp[id] ?? max) > 0 ? { kind: "attack", label, damage: 4, interruptible: i === 1 } : undefined,
-        intentMove: label, intentEffect: "4 DMG", intentTarget: "Adventurer", interruptible: i === 1, traits: [],
+        intentMove: label, intentEffect: "4 DMG", intentTarget: "Adventurer", interruptible: i === 1, traits: [], modifier: ambush ? "ambush" as const : undefined,
       };
     });
-  }, [theme, themeId, boss, count, hp]);
+  }, [theme, themeId, boss, count, hp, ambush]);
+  const names = ["The Gallery of Bones", "The Drowned Crossing", "Stairs Down"];
+  const exits = Array.from({ length: exitCount }, (_, i) => ({ id: i === 2 ? "descend" : "path-" + (i + 1), label: names[i], destination: i === 2 ? "@descend-" + roomId : `${roomId}>${i}` }));
 
   const party = useMemo(() => PARTY_CLASSES.map(([classId, tier, variant], i) => member("p" + i, classId, tier, variant, i === 0)), []);
   const push = (list: Omit<ApiCombatEvent, "round">[]) => { const r = ++round.current; setEvents(list.map((event) => ({ ...event, round: r }))); };
@@ -70,7 +77,8 @@ export function ScenePreview() {
     push(list);
   };
   const reset = () => { setHp({}); setEvents([]); };
-  const nextRoom = () => { setRoom((r) => r + 1); reset(); };
+  const go = (i: number) => { setRoomId(exits[i].destination); setVotes({}); setMyExit(undefined); setExitsOpen(false); reset(); };
+  const vote = (id: string) => { setMyExit(id); setVotes((all) => ({ ...all, [id]: (all[id] ?? 0) + 1 })); };
 
   const bar: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", padding: 8, background: "#11151d", color: "#f1e5d5", font: "14px monospace" };
   return <main style={{ display: "flex", flexDirection: "column", height: "100vh", background: "#000" }}>
@@ -87,12 +95,17 @@ export function ScenePreview() {
       <button type="button" onClick={() => enemyAttack(false)}>enemies attack</button>
       <button type="button" onClick={() => enemyAttack(true)}>party-wide</button>
       <button type="button" onClick={() => hit(target, 999)}>defeat target</button>
-      <button type="button" onClick={nextRoom}>next room</button>
+      <label><input type="checkbox" checked={ambush} onChange={(e) => setAmbush(e.target.checked)} /> ambush</label>
+      <label>exits <input type="number" min={1} max={3} value={exitCount} onChange={(e) => setExitCount(Number(e.target.value))} style={{ width: 36 }} /></label>
+      <button type="button" onClick={() => setExitsOpen(!exitsOpen)}>exits open: {exitsOpen ? "yes" : "no"}</button>
+      {exits.map((exit, i) => <button type="button" key={exit.id} onClick={() => vote(exit.id)}>vote {i + 1}</button>)}
+      {exits.map((exit, i) => <button type="button" key={exit.id + "go"} onClick={() => go(i)}>go {i + 1}</button>)}
       <button type="button" onClick={reset}>reset</button>
     </div>
     <div style={{ position: "relative", flex: 1 }}>
-      <Scene view={view} roomId={"preview-" + room} roomName="Preview room" backdrop={{ themeId, kind }} enemies={enemies} events={events} party={party}
-        target={target} onTarget={view === "player" ? setTarget : undefined} onPartyImpact={() => {}} skills={new Map()} />
+      <Scene view={view} roomId={roomId} roomName="Preview room" backdrop={{ themeId, kind }} enemies={enemies} events={events} party={party}
+        target={target} onTarget={view === "player" ? setTarget : undefined} onPartyImpact={() => {}} skills={new Map()}
+        exits={exits} exitsOpen={exitsOpen} exitVotes={votes} myExit={myExit} />
     </div>
   </main>;
 }

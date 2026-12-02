@@ -503,7 +503,8 @@ export function RunScreen({ snapshot, run, room, session, spectator, catalog, pr
         <Scene view={acting ? "player" : "cast"} roomId={room.id} roomName={room.name} backdrop={backdropRef({ id: room.id, roomType: room.roomType, themeId: room.themeId }, run.themeId)}
           props={camp ? (camp.stage === "shop" ? "shop" : "camp") : room.roomType === "reward" ? "vault" : undefined}
           keeper={room.roomType === "reward" ? room.event?.keeper : undefined} sales={Object.values(camp?.purchases ?? {}).reduce((total, list) => total + list.length, 0)} enemies={enemies} events={events} party={party}
-          target={livingTarget?.id ?? ""} onTarget={acting && combat ? setTarget : undefined} onPartyImpact={onPartyImpact} banner={banner} skills={skillById} />
+          target={livingTarget?.id ?? ""} onTarget={acting && combat ? setTarget : undefined} onPartyImpact={onPartyImpact} banner={banner} skills={skillById}
+          exits={room.exits} exitsOpen={exitsOpen} exitVotes={Object.fromEntries(room.exits.map(exit => [exit.id, votesFor(navigationVote, exit.id)]))} myExit={selfId ? navigationVote?.votes?.[selfId] : undefined} />
         {combat && room.encounter?.enemies.some(enemy => enemy.sprite === HEART_SPRITE) ? (() => { const tally = heartTally(run, room.id, selfId); return <HeartFightBadge party={tally.party} mine={tally.mine} spectator={!selfId} />; })() : null}
         {descending ? <FloorDescent key={descending.key} depth={descending.depth} maxDepth={run.maxDepth} boss={!run.campaignId && heartAwaits(run) ? "The Heart of the Beast" : run.briefing?.boss} onDone={endDescent} /> : null}
       </section>

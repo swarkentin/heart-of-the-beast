@@ -22,12 +22,23 @@ export type Enemy3D = {
   hitAt: number;
   telegraph: "none" | "ready" | "interruptible";
   lesser: boolean;
+  /** Ambushers are hidden as the party walks in, then drop into the room. */
+  ambush?: boolean;
   order: number;
 };
 
 export type Hero3D = { id: string; classId?: string; tier: number; variant: string; alive: boolean };
 
-export type Room3D = { id: string; themeId: string; kind: "entry" | "corridor" | "event" | "boss" | "vault" };
+export type Room3D = {
+  id: string;
+  themeId: string;
+  kind: "entry" | "corridor" | "event" | "boss" | "vault";
+  /** The room's exits, one doorway each; while choosing, the votes light the doorways. */
+  exits?: { id: string; label: string; destination: string }[];
+  exitsOpen?: boolean;
+  exitVotes?: Record<string, number>;
+  myExit?: string;
+};
 
 export type Fx3D = { kind: FxKind; el: Element; x: number; y: number; x2?: number; y2?: number; dur: number; p: number };
 
@@ -39,6 +50,8 @@ export class SceneBridge {
   fxQueue: Fx3D[] = [];
   shakes: number[] = [];
   reduced = false;
+  /** The scene's SVG overlay, which the 3D camera's zoom is mirrored onto so nameplates stay on the bodies. */
+  overlay: SVGSVGElement | null = null;
   /** Sprite ids the 3D world can draw; others keep their 2D sprite. */
   supports: (spriteId: string | undefined) => boolean = () => false;
   private readyFlag = false;
