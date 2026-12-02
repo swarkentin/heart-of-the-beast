@@ -381,6 +381,8 @@ export function RunScreen({ snapshot, run, room, session, spectator, catalog, pr
   }, []);
 
   // ---- votes -------------------------------------------------------------------------------------------------------
+  // The server sends no exits as null (an empty Go slice), not [].
+  const roomExits = room.exits ?? [];
   const exitsOpen = exploring && (!room.event || room.event.resolved);
   const navigation = voteState(navigationVote, now);
   const eventDecision = voteState(eventVote, now);
@@ -457,9 +459,9 @@ export function RunScreen({ snapshot, run, room, session, spectator, catalog, pr
       {eventDecision ? <div className="rn-timer" role="timer"><strong>PARTY DECISION · {cast}/{eligible.length} VOTED · TIES RANDOM</strong><TimerBar seconds={Math.min(15, eventDecision.seconds)} total={15} urgent={eventDecision.seconds <= 3} /><b>{eventDecision.seconds}s</b></div> : null}
       {acting ? <div className="rn-choices">{room.event.choices.map(choice => <button key={choice.id} className={"rn-choice" + (mine === choice.id ? " rn-choice-mine" : "")} onClick={() => void onCommand({ type: "choose_event", choiceId: choice.id })} disabled={busy || Boolean(eventDecision && eventDecision.remainingMs <= 0)}><Icon id="focus" size={2} /><span><strong>{choice.label}</strong><small>{choice.description}</small></span>{eventVote ? <em>{votesFor(eventVote, choice.id)} {mine === choice.id ? "· YOURS" : ""}</em> : null}</button>)}</div> : <p className="px-label">THE PARTY IS DECIDING</p>}
     </div>;
-  } else if (exitsOpen && navigationVote?.auto && room.exits.length === 1) {
+  } else if (exitsOpen && navigationVote?.auto && roomExits.length === 1) {
     // Only one way on: the party moves by itself when the countdown ends, and anyone can go at once.
-    const onward = room.exits[0];
+    const onward = roomExits[0];
     command = <div className="rn-context">
       <p className="px-eyebrow">{room.cleared ? "ROOM CLEARED" : "EXPLORING"}</p>
       <h2>{onward.label}</h2>
@@ -471,10 +473,10 @@ export function RunScreen({ snapshot, run, room, session, spectator, catalog, pr
     const mine = navigationVote?.votes?.[selfId];
     command = <div className={"rn-context" + (exitsOpen ? " rn-context-scroll" : "")}>
       <p className="px-eyebrow">{room.cleared ? "ROOM CLEARED" : "EXPLORING"}</p>
-      <h2>{exitsOpen && room.exits.length > 0 ? "Choose a path" : room.name}</h2>
+      <h2>{exitsOpen && roomExits.length > 0 ? "Choose a path" : room.name}</h2>
       {room.event?.resolved ? <p className="px-copy">{room.event.result || "The party moves on."}</p> : null}
       {navigation ? <div className="rn-timer" role="timer"><strong>PATH VOTE · {eligible.filter(member => navigationVote?.votes?.[member.id]).length}/{eligible.length} IN · TIES RANDOM</strong><TimerBar seconds={Math.min(10, navigation.seconds)} total={10} urgent={navigation.seconds <= 3} /><b>{navigation.seconds}s</b></div> : null}
-      {exitsOpen ? <div className="rn-choices">{room.exits.map(exit => <button key={exit.id} className={"rn-choice" + (mine === exit.id ? " rn-choice-mine" : "")} onClick={() => void onCommand({ type: "choose_exit", exitId: exit.id })} disabled={!acting || busy || Boolean(navigation && navigation.remainingMs <= 0)} aria-label={"Vote for " + exit.label}><Icon id="agility" size={2} /><span><strong>{exit.label}</strong><small>{exit.description || "Enter this path"}</small></span>{navigationVote ? <em>{votesFor(navigationVote, exit.id)} {mine === exit.id ? "· YOURS" : ""}</em> : null}</button>)}</div> : null}
+      {exitsOpen ? <div className="rn-choices">{roomExits.map(exit => <button key={exit.id} className={"rn-choice" + (mine === exit.id ? " rn-choice-mine" : "")} onClick={() => void onCommand({ type: "choose_exit", exitId: exit.id })} disabled={!acting || busy || Boolean(navigation && navigation.remainingMs <= 0)} aria-label={"Vote for " + exit.label}><Icon id="agility" size={2} /><span><strong>{exit.label}</strong><small>{exit.description || "Enter this path"}</small></span>{navigationVote ? <em>{votesFor(navigationVote, exit.id)} {mine === exit.id ? "· YOURS" : ""}</em> : null}</button>)}</div> : null}
     </div>;
   }
 
@@ -504,7 +506,7 @@ export function RunScreen({ snapshot, run, room, session, spectator, catalog, pr
           props={camp ? (camp.stage === "shop" ? "shop" : "camp") : room.roomType === "reward" ? "vault" : undefined}
           keeper={room.roomType === "reward" ? room.event?.keeper : undefined} sales={Object.values(camp?.purchases ?? {}).reduce((total, list) => total + list.length, 0)} enemies={enemies} events={events} party={party}
           target={livingTarget?.id ?? ""} onTarget={acting && combat ? setTarget : undefined} onPartyImpact={onPartyImpact} banner={banner} skills={skillById}
-          exits={room.exits} exitsOpen={exitsOpen} exitVotes={Object.fromEntries(room.exits.map(exit => [exit.id, votesFor(navigationVote, exit.id)]))} myExit={selfId ? navigationVote?.votes?.[selfId] : undefined} />
+          exits={roomExits} exitsOpen={exitsOpen} exitVotes={Object.fromEntries(roomExits.map(exit => [exit.id, votesFor(navigationVote, exit.id)]))} myExit={selfId ? navigationVote?.votes?.[selfId] : undefined} />
         {combat && room.encounter?.enemies.some(enemy => enemy.sprite === HEART_SPRITE) ? (() => { const tally = heartTally(run, room.id, selfId); return <HeartFightBadge party={tally.party} mine={tally.mine} spectator={!selfId} />; })() : null}
         {descending ? <FloorDescent key={descending.key} depth={descending.depth} maxDepth={run.maxDepth} boss={!run.campaignId && heartAwaits(run) ? "The Heart of the Beast" : run.briefing?.boss} onDone={endDescent} /> : null}
       </section>
