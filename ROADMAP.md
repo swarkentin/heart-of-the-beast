@@ -73,6 +73,9 @@ These are the current priorities, not a promise that each item ships in strict i
    - [ ] Improve combat readability and impact: character/enemy animation, attack anticipation, hit feedback, status presentation, and spectator cinematography.
    - [ ] Improve room-specific environmental props/layouts and interactions across themes; make the world feel less like repeated backdrops.
    - [ ] Continue audio, accessibility, localization, and UI polish. Maintain continuous real-device QA as part of normal delivery.
+   - [x] Opt-in 3D scene, beta (ADR 0044): a per-device `3D SCENE (BETA)` menu switch (or `?graphics=3d`) draws the rooms, monsters, party and effects in WebGL2 from the same rigs as the pixel art, with fluid clip blending, a walk-in camera between rooms and particle effects; the interface, rules and balance are unchanged and classic stays the default. `?scene-preview` is the play-test page.
+   - [ ] Play-test the 3D scene with younger players and on real phones; decide whether it stays opt-in or becomes the default on capable devices, and tune the resolution fallback from real frame rates.
+   - [ ] 3D follow-ups: first-person arms and their effects, scene props (shop, camp, vault treasure), the heart aura and floor-descent/rift transitions in 3D; a moving spectator camera (ADR 0006).
 
 8. **Longer-term world and community work.**
    - [ ] Build a safe hub/intermission with NPCs, repair/resupply, ambience, and environmental storytelling when the core expedition loop is well tuned.

@@ -1,0 +1,98 @@
+// Developer and play-test page for the opt-in 3D scene (ADR 0044): open the app with ?scene-preview to see any
+// theme's room and monsters in the real run-screen Scene, switch between classic and 3D, and fire attacks, party-wide
+// moves, interrupts and defeats through the real combat choreography - without a server or a run.
+import { useMemo, useRef, useState, type CSSProperties } from "react";
+import type { ApiCombatEvent } from "../api";
+import { Scene, type SceneEnemy } from "../run/Scene";
+import type { PartyMember } from "../run/party";
+import { enemyX } from "../monsters/layout";
+import type { BackdropKind } from "../scenes/backdrop";
+import { useGraphicsMode } from "./graphics";
+import { themeDef } from "./catalog";
+import { themes } from "../../../scripts/pixel-art/themes/index.mjs";
+import "../styles.css";
+import "../lobby.css";
+import "../run/run.css";
+
+const KINDS: BackdropKind[] = ["entry", "corridor", "event", "boss", "vault"];
+const PARTY_CLASSES: [string, number, string][] = [["bulwark", 4, "heraldic"], ["arcanist", 6, "voidstar"], ["ranger", 3, "ember"]];
+
+function member(id: string, classId: string, tier: number, variant: string, isSelf: boolean, alive = true): PartyMember {
+  return {
+    id, position: 1, isSelf, classId, skin: { tier, variant } as PartyMember["skin"], className: classId, level: 5, health: alive ? 30 : 0, maxHealth: 30, alive, online: true, healingHerbs: 0,
+    power: 3, focus: 3, agility: 3, xpPercent: 0, xpLabel: "", pose: "idle" as PartyMember["pose"], overlays: [], statuses: [], threats: [], round: "none", autoDefended: false,
+  };
+}
+
+export function ScenePreview() {
+  const [graphics, setGraphics] = useGraphicsMode();
+  const [themeId, setThemeId] = useState("catacombs");
+  const [kind, setKind] = useState<BackdropKind>("corridor");
+  const [view, setView] = useState<"player" | "cast">("player");
+  const [count, setCount] = useState(3);
+  const [boss, setBoss] = useState(false);
+  const [room, setRoom] = useState(1);
+  const [events, setEvents] = useState<ApiCombatEvent[]>([]);
+  const [hp, setHp] = useState<Record<string, number>>({});
+  const [target, setTarget] = useState("e0");
+  const round = useRef(1);
+
+  const theme = themeDef(themeId);
+  const enemies: SceneEnemy[] = useMemo(() => {
+    const pool = theme.creatures.filter((c) => (boss ? c.tier === "boss" : c.tier !== "boss"));
+    const n = boss ? 1 : count;
+    return Array.from({ length: n }, (_, i) => {
+      const cr = pool[i % pool.length], id = "e" + i, max = 40;
+      const label = i % 2 ? cr.specialName ?? "Special" : cr.attackName ?? "Attack";
+      return {
+        id, name: cr.name + (pool.length < n && i >= pool.length ? " II" : ""), hp: hp[id] ?? max, maxHp: max, x: enemyX("player", n, i), sprite: `${themeId}/${cr.id}`,
+        rawIntent: (hp[id] ?? max) > 0 ? { kind: "attack", label, damage: 4, interruptible: i === 1 } : undefined,
+        intentMove: label, intentEffect: "4 DMG", intentTarget: "Adventurer", interruptible: i === 1, traits: [],
+      };
+    });
+  }, [theme, themeId, boss, count, hp]);
+
+  const party = useMemo(() => PARTY_CLASSES.map(([classId, tier, variant], i) => member("p" + i, classId, tier, variant, i === 0)), []);
+  const push = (list: Omit<ApiCombatEvent, "round">[]) => { const r = ++round.current; setEvents(list.map((event) => ({ ...event, round: r }))); };
+  const living = enemies.filter((e) => e.hp > 0);
+  const hit = (id: string, amount: number, kindName = "player_attack") => {
+    const enemy = enemies.find((e) => e.id === id);
+    if (!enemy || enemy.hp <= 0) return;
+    setHp((all) => ({ ...all, [id]: Math.max(0, enemy.hp - amount) }));
+    push([{ kind: kindName, message: `Adventurer hits ${enemy.name} for ${amount}.`, effect: "damage", targetType: "enemy", targetId: id, amount }]);
+  };
+  const enemyAttack = (all: boolean) => {
+    const list: Omit<ApiCombatEvent, "round">[] = [];
+    for (const enemy of living) {
+      const targets = all ? party : [party[0]];
+      for (const p of targets) list.push({ kind: "enemy_attack", message: `${enemy.name} uses ${enemy.intentMove} on Adventurer.`, effect: "damage", targetType: "player", targetId: p.id, amount: 4 });
+    }
+    push(list);
+  };
+  const reset = () => { setHp({}); setEvents([]); };
+  const nextRoom = () => { setRoom((r) => r + 1); reset(); };
+
+  const bar: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", padding: 8, background: "#11151d", color: "#f1e5d5", font: "14px monospace" };
+  return <main style={{ display: "flex", flexDirection: "column", height: "100vh", background: "#000" }}>
+    <div style={bar}>
+      <b>SCENE PREVIEW</b>
+      <button type="button" onClick={() => setGraphics(graphics === "3d" ? "classic" : "3d")}>graphics: {graphics}</button>
+      <select value={themeId} onChange={(e) => { setThemeId(e.target.value); reset(); }}>{themes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+      <select value={kind} onChange={(e) => setKind(e.target.value as BackdropKind)}>{KINDS.map((k) => <option key={k}>{k}</option>)}</select>
+      <button type="button" onClick={() => setView(view === "player" ? "cast" : "player")}>view: {view}</button>
+      <label>enemies <input type="number" min={1} max={6} value={count} onChange={(e) => { setCount(Number(e.target.value)); reset(); }} style={{ width: 40 }} /></label>
+      <label><input type="checkbox" checked={boss} onChange={(e) => { setBoss(e.target.checked); reset(); }} /> boss</label>
+      <button type="button" onClick={() => hit(target, 7)}>hit target</button>
+      <button type="button" onClick={() => living.forEach((e) => hit(e.id, 5, "skill_attack"))}>hit all</button>
+      <button type="button" onClick={() => enemyAttack(false)}>enemies attack</button>
+      <button type="button" onClick={() => enemyAttack(true)}>party-wide</button>
+      <button type="button" onClick={() => hit(target, 999)}>defeat target</button>
+      <button type="button" onClick={nextRoom}>next room</button>
+      <button type="button" onClick={reset}>reset</button>
+    </div>
+    <div style={{ position: "relative", flex: 1 }}>
+      <Scene view={view} roomId={"preview-" + room} roomName="Preview room" backdrop={{ themeId, kind }} enemies={enemies} events={events} party={party}
+        target={target} onTarget={view === "player" ? setTarget : undefined} onPartyImpact={() => {}} skills={new Map()} />
+    </div>
+  </main>;
+}

@@ -58,6 +58,9 @@ Write these down first:
    - the gallery images in `docs/art/`.
 
    Look at the generated backdrops too, for example `frontend/public/art/rooms/<id>/boss-first.png`.
+   The opt-in 3D scene (ADR 0044) builds the theme's 3D rooms from `palette`, `light`, `shadow`, `bg` and `fxc`
+   (torch colour), and draws its creatures from the same rigs, so it needs no extra work. Keep the theme file free of
+   `engine.mjs`/`node:` imports. Check it at `?scene-preview&graphics=3d`.
 
 ## 3. Server (`backend/internal/game`)
 

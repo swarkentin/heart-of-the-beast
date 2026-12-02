@@ -66,6 +66,10 @@ Creatures live in `scripts/pixel-art/themes/<theme>.mjs` as entries of `creature
   ```
   Then look at the PNG. Check the silhouette, that it reads at 64px, that the attack and special frames differ,
   and that the auto-scale is not tiny (bosses that sprawl get shrunk; keep wide limbs in check).
+- **3D scene (ADR 0044).** The opt-in 3D scene runs the same `draw` in the browser, so keep rigs browser-safe:
+  theme files, `kit.mjs`, `parts.mjs` and `heroes.mjs` must not import `engine.mjs` or any `node:` module (colour
+  helpers live in `color.mjs`). Nothing else is needed: the new creature appears in 3D automatically. Look at it with
+  the app's `?scene-preview&graphics=3d` page; `npm run test:ui` checks it draws in every animation.
 - **Build and verify:** `npm run art:build`, `npm run art:verify`, `npm run art:gallery`.
   - `art:build` regenerates `backend/internal/art/sprites_gen.go` (Go names such as `art.NoirFedoraThug`),
     `frontend/public/art/monsters/` and the interface files.

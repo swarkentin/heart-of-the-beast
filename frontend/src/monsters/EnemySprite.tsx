@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { SceneBridgeContext, useLiveBridge } from "../world3d/bridge";
 import type { Cue } from "./choreography";
 import { useSprite } from "./hooks";
 import { moveAnimForLabel } from "./moves";
@@ -10,6 +11,9 @@ import type { AnimName, StageEnemy, StageView } from "./types";
 
 export type SeqCue = { seq: number; cue: Cue };
 
+
+/** A clip as the 3D view needs it: the frame window and rate, and when it started. */
+export type ClipInfo = { anim: AnimName; from: number; to: number; fps: number; loop: boolean; frames: number; start: number };
 
 type Clip = { kind: "base" | "oneshot"; key: string; anim: AnimName; from: number; to: number; fps: number; loop: boolean; start: number; impact?: number; impactSeq?: number; fired?: boolean };
 
@@ -24,14 +28,15 @@ type Clip = { kind: "base" | "oneshot"; key: string; anim: AnimName; from: numbe
  *   death     plays once and holds its last frame (rubble, or nothing for dissolves).
  * With reduced motion nothing animates: idle frame 0, or the final death frame once defeated.
  */
-export function useSpriteMachine(sprite: SpriteData | null | undefined, telegraph: "attack" | "special" | null, startDead: boolean, reduced: boolean, cues: SeqCue[], onImpact: (seq: number) => void, onHit: () => void) {
+export function useSpriteMachine(sprite: SpriteData | null | undefined, telegraph: "attack" | "special" | null, startDead: boolean, reduced: boolean, cues: SeqCue[], onImpact: (seq: number) => void, onHit: () => void, onClip?: (clip: ClipInfo) => void) {
   const [pose, setPose] = useState<{ anim: AnimName; frame: number }>({ anim: startDead ? "death" : "idle", frame: 0 });
   const [dead, setDead] = useState(startDead);
   const deadRef = useRef(startDead);
   const clip = useRef<Clip | null>(null);
   const lastSeq = useRef(0);
-  const latest = useRef({ sprite, telegraph, reduced, onImpact, onHit });
-  latest.current = { sprite, telegraph, reduced, onImpact, onHit };
+  const latest = useRef({ sprite, telegraph, reduced, onImpact, onHit, onClip });
+  latest.current = { sprite, telegraph, reduced, onImpact, onHit, onClip };
+  const reported = useRef<Clip | null>(null);
 
   const baseClip = (now: number): Clip | null => {
     const { sprite: s, telegraph: tg, reduced: r } = latest.current;
@@ -57,6 +62,11 @@ export function useSpriteMachine(sprite: SpriteData | null | undefined, telegrap
         if (wanted && (!current || current.key !== wanted.key)) current = clip.current = wanted;
       }
       if (!current) return;
+      // The opt-in 3D view (ADR 0044) plays the same clip as continuous motion, so it is told whenever one starts.
+      if (reported.current !== current && latest.current.onClip && latest.current.sprite) {
+        reported.current = current;
+        latest.current.onClip({ anim: current.anim, from: current.from, to: current.to, fps: current.fps, loop: current.loop, start: current.start, frames: latest.current.sprite.creature.animations[current.anim].frames });
+      }
       const length = current.to - current.from + 1;
       let index = current.from + Math.floor(((now - current.start) / 1000) * current.fps);
       if (current.loop) index = current.from + ((index - current.from) % length);
@@ -163,9 +173,25 @@ export function EnemySprite({ enemy, view, x, index, count, floorY, selected, on
   const [shake, setShake] = useState(0);
   const alive = enemy.hp > 0;
   const telegraph = alive && enemy.rawIntent ? moveAnim(sprite?.creature, enemy.rawIntent) : null;
-  const { pose, dead } = useSpriteMachine(sprite, telegraph, startDead, reduced, cues, onImpact, () => setShake((value) => value + 1));
+  // With the 3D scene on, this enemy reports its state to it and the 3D world draws the body; everything else here
+  // (nameplate, health, markers, click target) stays in the SVG.
+  const bridge = useContext(SceneBridgeContext);
+  const live = useLiveBridge();
+  const in3d = Boolean(live && sprite && live.supports(enemy.sprite));
+  const { pose, dead } = useSpriteMachine(sprite, telegraph, startDead, reduced, cues, onImpact, () => {
+    setShake((value) => value + 1);
+    bridge?.upsertEnemy(enemy.id, { hitAt: performance.now() });
+  }, bridge ? (clip) => bridge.upsertEnemy(enemy.id, { clip }) : undefined);
   // The heartshard is a torn-off piece of the heart: the same sheet, drawn smaller.
   const scale = (sprite ? spriteScale(view, sprite.creature.tier, count) : 5) * (enemy.heart?.lesser ? 0.72 : 1);
+  useLayoutEffect(() => {
+    if (!bridge) return;
+    bridge.upsertEnemy(enemy.id, {
+      spriteId: enemy.sprite, x, floorY, scale, bboxHeight: sprite ? sprite.bbox.bottom - sprite.bbox.top : 48, alive: alive && !dead,
+      telegraph: alive && enemy.rawIntent ? (enemy.rawIntent.interruptible ? "interruptible" : "ready") : "none", lesser: Boolean(enemy.heart?.lesser),
+    });
+  });
+  useEffect(() => (bridge ? () => bridge.removeEnemy(enemy.id) : undefined), [bridge, enemy.id]);
   const headY = sprite ? floorY - (sprite.creature.anchor.y - sprite.bbox.top) * scale : floorY - 200;
   const boxLeft = sprite ? (sprite.bbox.left - sprite.creature.anchor.x) * scale : -50;
   const boxRight = sprite ? (sprite.bbox.right - sprite.creature.anchor.x) * scale : 50;
@@ -176,14 +202,14 @@ export function EnemySprite({ enemy, view, x, index, count, floorY, selected, on
   return (
     <g transform={`translate(${x} 0)`} onClick={onClick} className={(onClick && alive ? "enemy-sprite " : "") + "enemy-stage-actor" + (enemy.modifier ? " enemy-empowered-actor enemy-empowered-actor-" + enemy.modifier : "")} data-enemy={enemy.id} data-anim={pose.anim} data-frame={pose.frame}>
       {selected && alive ? <ellipse cx="0" cy={floorY + 2} rx={Math.max(92, (boxRight - boxLeft) / 2 + 18)} ry="15" fill="none" stroke="#e9bd80" strokeWidth="4" strokeDasharray="9 7" /> : null}
-      <ellipse cx="0" cy={floorY + 4} rx={Math.max(60, (boxRight - boxLeft) / 2.2)} ry="14" fill="#080a10" opacity=".8" />
+      {in3d ? null : <ellipse cx="0" cy={floorY + 4} rx={Math.max(60, (boxRight - boxLeft) / 2.2)} ry="14" fill="#080a10" opacity=".8" />}
       {enemy.heart && alive ? <HeartAura look={enemy.heart} cy={(headY + floorY) / 2} floorY={floorY} radius={Math.max(80, (boxRight - boxLeft) / 2)} /> : null}
       {enemy.modifier ? <g className={"enemy-empowered enemy-empowered-" + enemy.modifier} pointerEvents="none">
         <ellipse cx="0" cy={floorY - 88} rx={Math.max(74, (boxRight - boxLeft) / 2 + 18)} ry={Math.max(118, (floorY - headY) * 0.62)} fill="none" strokeWidth="5" strokeDasharray={enemy.modifier === "ambush" ? "10 12" : "5 7"} />
         <text x="0" y={headY - 38} textAnchor="middle" fontSize="13" fontWeight="bold" letterSpacing="2" stroke="#10121a" strokeWidth="5" paintOrder="stroke">{enemy.modifier === "ambush" ? "AMBUSH" : "UNYIELDING"}</text>
       </g> : null}
       <g key={shake} className={shake > 0 && !reduced ? "enemy-shake" : undefined}>
-        {sprite ? <SpriteFrame sprite={sprite} anim={showDead && pose.anim !== "death" ? "death" : pose.anim} frame={showDead && pose.anim !== "death" ? sprite.creature.animations.death.frames - 1 : pose.frame} scale={scale} floorY={floorY} /> : sprite === null ? <Placeholder floorY={floorY} dead={showDead} /> : null}
+        {in3d ? null : sprite ? <SpriteFrame sprite={sprite} anim={showDead && pose.anim !== "death" ? "death" : pose.anim} frame={showDead && pose.anim !== "death" ? sprite.creature.animations.death.frames - 1 : pose.frame} scale={scale} floorY={floorY} /> : sprite === null ? <Placeholder floorY={floorY} dead={showDead} /> : null}
       </g>
       <rect x={boxLeft} y={headY} width={boxRight - boxLeft} height={floorY - headY} fill="transparent" />
       <g transform={`translate(0 ${plateTop})`} opacity={showDead ? 0.45 : 1}>

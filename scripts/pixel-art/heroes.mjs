@@ -9,7 +9,7 @@
 // dyes applied to each class's material roles (see VARIANTS and applySkin).
 import { biped, heads, torsos, blade, ragged } from "./kit.mjs";
 import { hat, spike } from "./parts.mjs";
-import { hex, mix, toHex } from "./engine.mjs";
+import { hex, mix, toHex } from "./color.mjs";
 
 const rad = (d) => (d * Math.PI) / 180;
 const px1 = (s) => Math.max(1, Math.round(s));

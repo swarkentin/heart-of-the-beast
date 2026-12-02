@@ -13,6 +13,7 @@ import { peekSprite } from "./spriteStore";
 import type { EventLike, StageEnemy, StageView } from "./types";
 import type { Skill } from "../combatAbilities";
 import { selfMoveIn, SELF_LEAD_MS, type SelfMove } from "../run/selfMoves";
+import { useLiveBridge } from "../world3d/bridge";
 import "./monsters.css";
 
 /** Where the party is, as seen from each composition: the point enemy attacks land on and player effects start from. */
@@ -66,6 +67,11 @@ export function EnemyStage({ view, enemies, events, target, onTarget, onPartyImp
   selfRef.current = view === "player" ? self : undefined;
   const selfMove = useRef<SelfMove | null>(null);
   const reduced = useReducedMotion();
+  // With the 3D scene on, effects play as 3D particles; the red first-person screen frame and reduced-motion
+  // markers stay in the SVG.
+  const live = useLiveBridge();
+  const liveRef = useRef(live);
+  liveRef.current = live;
   const floorY = FLOOR_Y[view];
   const [effects, setEffects] = useState<FxInstance[]>([]);
   const [popups, setPopups] = useState<Popup[]>([]);
@@ -96,6 +102,11 @@ export function EnemyStage({ view, enemies, events, target, onTarget, onPartyImp
   }, [floorY]);
 
   const spawn = useCallback((kind: FxKind, el: Element, x: number, y: number, x2?: number, y2?: number, p = 1) => {
+    const bridge = liveRef.current;
+    if (bridge && kind !== "screenHit" && !latest.current.reduced) {
+      bridge.fx({ kind, el, x, y, x2, y2, dur: DURATIONS[kind], p });
+      return;
+    }
     const fx: FxInstance = { id: nextId("fx"), kind, el, x, y, x2, y2, born: performance.now(), dur: DURATIONS[kind], u: FX_UNIT[latest.current.view], n: counter % 4, p };
     setEffects((list) => [...list.filter((item) => performance.now() - item.born < item.dur + 1200), fx]);
   }, []);
