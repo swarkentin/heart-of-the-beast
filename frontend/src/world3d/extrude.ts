@@ -11,8 +11,8 @@ import type { RigCanvas } from "../../../scripts/pixel-art/rig-types.mjs";
 export type Rgb = [number, number, number];
 export type Material = { rgb: Rgb; emissive: boolean };
 
-/** Floats per primitive instance: centre xyz, size xyz, rotation about z, rgb, emissive. */
-export const INSTANCE_FLOATS = 11;
+/** Floats per primitive instance: centre xyz, size xyz, rotation about z, rgb, emissive, occlusion. */
+export const INSTANCE_FLOATS = 12;
 
 export class FloatList {
   data: Float32Array;
@@ -35,7 +35,7 @@ export class FloatList {
 export type RigFrame = {
   boxes: Float32Array;
   spheres: Float32Array;
-  /** Interleaved per vertex: position xyz, normal xyz, rgb, emissive (10 floats). */
+  /** Interleaved per vertex: position xyz, normal xyz, rgb, emissive, material (11 floats). */
   mesh: Float32Array;
   /** Art-pixel bounds of everything drawn (y up). */
   bounds: { minX: number; maxX: number; minY: number; maxY: number };
@@ -43,7 +43,7 @@ export type RigFrame = {
   glows: Float32Array;
 };
 
-export const MESH_FLOATS = 10;
+export const MESH_FLOATS = 11;
 const BLACK: Material = { rgb: [0.05, 0.04, 0.08], emissive: false };
 
 type Pending = { kind: 0 | 1; pid: number; values: number[] };
@@ -116,7 +116,7 @@ export class RigRecorder implements RigCanvas {
 
   private prim(kind: 0 | 1, mat: Material | null, x: number, y: number, sx: number, sy: number, sz: number, rot: number) {
     if (!mat || !(sx > 0) || !(sy > 0)) return;
-    this.prims.push({ kind, pid: this.pid, values: [x, -y, 0, sx, sy, sz, rot, mat.rgb[0], mat.rgb[1], mat.rgb[2], mat.emissive ? 1 : 0] });
+    this.prims.push({ kind, pid: this.pid, values: [x, -y, 0, sx, sy, sz, rot, mat.rgb[0], mat.rgb[1], mat.rgb[2], mat.emissive ? 1 : 0, 1] });
   }
 
   part(): this { this.pid++; return this; }
@@ -175,9 +175,12 @@ export class RigRecorder implements RigCanvas {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     // Each part's front face sits on its layer and its depth extends backwards, so whatever a later part draws is
     // always in front of what earlier parts drew, exactly as it paints over them in 2D.
+    // Parts laid down early sit behind the rest; they get a little ambient occlusion so the body reads in depth.
+    const occlusion = (pid: number) => 0.62 + 0.38 * Math.min(1, pid / Math.max(1, parts * 0.8));
     for (const p of this.prims) {
       const v = p.values;
       v[2] = zOf(p.pid) - (p.kind === 0 ? v[5] / 2 : v[5]);
+      v[11] = occlusion(p.pid);
       (p.kind === 0 ? this.boxes : this.spheres).push(...v);
       const r = p.kind === 0 ? Math.max(v[3], v[4]) / 2 : Math.max(v[3], v[4]);
       minX = Math.min(minX, v[0] - r); maxX = Math.max(maxX, v[0] + r); minY = Math.min(minY, v[1] - r); maxY = Math.max(maxY, v[1] + r);
@@ -190,7 +193,8 @@ export class RigRecorder implements RigCanvas {
       let area = 0;
       for (let i = 0; i < poly.pts.length; i++) { const [ax, ay] = poly.pts[i], [bx, by] = poly.pts[(i + 1) % poly.pts.length]; area += ax * by - bx * ay; }
       const flip = area < 0;
-      const vert = (x: number, y: number, zz: number, nx: number, ny: number, nz: number) => this.mesh.push(x, y, zz, nx, ny, nz, rgb[0], rgb[1], rgb[2], e);
+      const ao = emissive ? 1 : 0.62 + 0.38 * Math.min(1, poly.pid / Math.max(1, parts * 0.8));
+      const vert = (x: number, y: number, zz: number, nx: number, ny: number, nz: number) => this.mesh.push(x, y, zz, nx, ny, nz, rgb[0] * ao, rgb[1] * ao, rgb[2] * ao, e, 0);
       for (let i = 0; i < tris.length; i += 3) {
         const a = poly.pts[tris[i]], b = poly.pts[tris[i + 1]], c = poly.pts[tris[i + 2]];
         const [p, q] = flip ? [c, b] : [b, c];

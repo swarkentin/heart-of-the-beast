@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { floorPoint, project, REST_CAMERA, worldPerScene, type View } from "./camera.ts";
 import { RigRecorder, triangulate } from "./extrude.ts";
 import { creatureRig, heroRig } from "./catalog.ts";
-import { blendPose, clipFrame, poseAt, type ClipState } from "./poses.ts";
+import { blendPose, clipFrame, poseAt, withLife, type ClipState } from "./poses.ts";
+import { BACK_WALL, doorLabelPoint, doorLayout, isStairs } from "./doors.ts";
 import { ParticleSystem } from "./particles.ts";
 import { buildRoom } from "./room.ts";
 import { themes } from "../../../scripts/pixel-art/themes/index.mjs";
@@ -71,7 +72,8 @@ test("later parts sit in front of earlier ones, as they paint over them in 2D", 
   rec.part().rect(20, 20, 4, 4, "b");
   const frame = rec.finish();
   const front = (o: number) => frame.boxes[o + 2] + frame.boxes[o + 5] / 2;
-  assert.ok(front(11) > front(0), "the small later box's face is ahead of the big earlier box's");
+  assert.ok(front(12) > front(0), "the small later box's face is ahead of the big earlier box's");
+  assert.ok(frame.boxes[11] < frame.boxes[23], "parts further back are more occluded");
   assert.equal(frame.glows.length, 7, "emissive parts are listed as glows");
   assert.ok(frame.bounds.maxY > frame.bounds.minY && frame.bounds.maxY <= -10 + 1e-9, "y points up (art y is negated)");
 });
@@ -119,12 +121,50 @@ test("effects emit particles and light, then finish", () => {
 });
 
 test("every theme builds a room of every kind, the same way each time", () => {
+  const exits = [{ id: "path-1", label: "A", destination: "a" }, { id: "path-2", label: "B", destination: "b" }];
   for (const theme of themes) for (const kind of ["entry", "corridor", "event", "boss", "vault"] as const) {
-    const room = buildRoom(theme, kind, "d1-m01");
-    assert.ok(room.floor.length > 0 && room.walls.length > 0 && room.props.length > 0);
+    const room = buildRoom(theme, kind, "d1-m01", exits);
+    assert.ok(room.mesh.length > 0 && room.casters.length > 0);
+    assert.equal(room.mesh.length % 11, 0, "11 floats per vertex");
     assert.ok(room.torches.length >= 2, `${theme.id} ${kind} is lit`);
-    for (const v of room.props) assert.ok(Number.isFinite(v));
+    assert.equal(room.doors.length, 2, "one doorway per exit");
+    for (const v of room.mesh) assert.ok(Number.isFinite(v));
   }
   const a = buildRoom(themes[0], "corridor", "seed"), b = buildRoom(themes[0], "corridor", "seed");
-  assert.deepEqual([...a.props], [...b.props]);
+  assert.deepEqual([...a.mesh], [...b.mesh]);
+  assert.equal(a.doors.length, 1, "a room with no known exits still has its far door");
+});
+
+test("doorways spread across the back wall, one per exit, and the way down is a stair", () => {
+  const exit = (id: string, destination = id) => ({ id, label: id, destination });
+  for (const n of [1, 2, 3]) {
+    const doors = doorLayout(Array.from({ length: n }, (_, i) => exit("path-" + i)), false);
+    assert.equal(doors.length, n);
+    for (let i = 1; i < n; i++) assert.ok(doors[i].x - doors[i].width > doors[i - 1].x + doors[i - 1].width + 0.5, "doorways do not overlap");
+    for (const d of doors) assert.ok(Math.abs(d.x) + d.width < 7, "inside the wall");
+  }
+  assert.ok(isStairs(exit("descend", "@descend")));
+  assert.ok(!isStairs(exit("path-1", "hall")));
+  for (const view of ["player", "cast"] as View[]) {
+    const [left, right] = doorLayout([exit("a"), exit("b")], false).map((d) => doorLabelPoint(d, view));
+    assert.ok(left.x < right.x && left.y > 0 && left.y < 620, `${view}: labels sit over their doors, on screen`);
+  }
+  assert.equal(BACK_WALL, -13);
+});
+
+test("a held telegraph sways smoothly between its last wind-up frames", () => {
+  const hold: ClipState = { anim: "attack", from: 1, to: 2, fps: 2.2, loop: true, pingpong: true, frames: 6, start: 0 };
+  const samples = Array.from({ length: 40 }, (_, i) => clipFrame(hold, i * 50, false));
+  assert.ok(Math.min(...samples) >= 1 - 1e-9 && Math.max(...samples) <= 2 + 1e-9);
+  assert.ok(Math.max(...samples) > 1.95 && Math.min(...samples) < 1.05, "reaches both ends");
+  for (let i = 1; i < samples.length; i++) assert.ok(Math.abs(samples[i] - samples[i - 1]) < 0.2, "no snap back");
+});
+
+test("enemies breathe while waiting, not while dying or with reduced motion", () => {
+  const still = poseAt("attack", "slash", 2, 6);
+  const a = withLife(still, "attack", 0, 1, false), b = withLife(still, "attack", 700, 1, false);
+  assert.notEqual(a.bob, b.bob, "the held pose moves over time");
+  assert.equal(withLife(still, "death", 700, 1, false), still);
+  assert.equal(withLife(still, "attack", 700, 1, true), still);
+  assert.notEqual(withLife(still, "idle", 700, 1, false).bob, withLife(still, "idle", 700, 4, false).bob, "each enemy on its own phase");
 });

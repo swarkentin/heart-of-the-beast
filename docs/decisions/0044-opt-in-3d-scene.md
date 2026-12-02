@@ -1,6 +1,6 @@
 # 0044: An opt-in 3D scene, drawn from the same rigs
 
-Status: accepted (beta, behind a per-device setting)
+Status: accepted (beta, behind a per-device setting); staging, lighting and animation fixes in ADR 0045
 
 ## Context
 

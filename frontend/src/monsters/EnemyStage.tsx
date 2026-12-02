@@ -258,6 +258,11 @@ export function EnemyStage({ view, enemies, events, target, onTarget, onPartyImp
     }
   }, [centerOf, floorY, popup, sfx, spawn]);
 
+  // An enemy back on its feet (a rebirth) can fall again, so it is no longer counted as already defeated.
+  useEffect(() => {
+    for (const enemy of enemies) if (enemy.hp > 0) dead.current!.delete(enemy.id);
+  }, [enemies]);
+
   // Turn each new batch of combat events into a timeline and play it.
   useEffect(() => {
     const keys = eventKeys(events);
