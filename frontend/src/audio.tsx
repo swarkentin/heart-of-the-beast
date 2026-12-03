@@ -2,6 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { MusicEngine } from "./music/engine";
 import { profileFor } from "./music/profiles";
 import type { EffectKind, MusicCue, Part, ThemeId } from "./music/types";
+import { skillSteps } from "./music/skillSounds";
+import type { SoundKind } from "./world3d/signatures";
 
 export type AudioSettings = {
   enabled: boolean;
@@ -40,6 +42,11 @@ export type { EffectKind, ThemeId };
 
 export function playEffect(kind: EffectKind, theme: ThemeId) {
   engine.playEffect(kind, theme);
+}
+
+/** A skill's cast or impact sound at its rank (ADR 0046). */
+export function playSkillSound(kind: SoundKind, phase: "cast" | "impact", rank: number) {
+  engine.playSteps(skillSteps(kind, phase, rank), kind + phase + rank);
 }
 
 /**

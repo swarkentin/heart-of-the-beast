@@ -3,9 +3,9 @@
 import { cueKey } from "./cue.ts";
 import { generateBar, makePlan, placeOf } from "./score.ts";
 import type { Plan } from "./score.ts";
-import { createLayerBus, createMasterChain, playEffect as playEffectOn, playStinger, scheduleEvents, startBed } from "./synth.ts";
+import { createLayerBus, createMasterChain, playEffect as playEffectOn, playSteps as playStepsOn, playStinger, scheduleEvents, startBed } from "./synth.ts";
 import type { Bed, LayerBus, MasterChain } from "./synth.ts";
-import type { EffectKind, MusicCue, Part, Section, ThemeId } from "./types.ts";
+import type { EffectKind, MusicCue, Part, Section, Step, ThemeId } from "./types.ts";
 
 export interface Volumes {
   muted: boolean;
@@ -222,6 +222,16 @@ export class MusicEngine {
     if (now - (this.lastEffectAt.get(id) ?? -1) < 0.04) return;
     this.lastEffectAt.set(id, now);
     playEffectOn(ctx, this.chain.effects, kind, theme, now + 0.01);
+  }
+
+  /** Plays a sequence of synth steps on the effects bus (skill sounds); a key stops near-identical repeats piling up. */
+  playSteps(steps: readonly Step[], key: string): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.chain || ctx.state !== "running" || this.volumes.muted || steps.length === 0) return;
+    const now = ctx.currentTime;
+    if (now - (this.lastEffectAt.get(key) ?? -1) < 0.05) return;
+    this.lastEffectAt.set(key, now);
+    playStepsOn(ctx, this.chain.effects, steps, now + 0.01);
   }
 
   dispose(): void {

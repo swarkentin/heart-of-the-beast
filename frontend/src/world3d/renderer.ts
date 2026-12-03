@@ -238,7 +238,7 @@ uniform vec3 uRight, uUp;
 uniform float uFloor;
 out vec2 vUv; out vec4 vColor; out vec3 vWorld;
 void main() {
-  vec3 p = uFloor > 0.5 ? iPos + vec3(aCorner.x * iSize, 0.0, aCorner.y * iSize * 0.55) : iPos + (uRight * aCorner.x + uUp * aCorner.y) * iSize;
+  vec3 p = uFloor > 0.5 && uFloor < 2.5 ? iPos + vec3(aCorner.x * iSize, 0.0, aCorner.y * iSize * 0.55) : iPos + (uRight * aCorner.x + uUp * aCorner.y) * iSize;
   vUv = aCorner; vColor = iColor; vWorld = p;
   gl_Position = uViewProj * vec4(p, 1.0);
 }`;
@@ -254,9 +254,30 @@ void main() {
   if (r2 > 1.0) discard;
   float fade = exp(-length(vWorld - uEye) * uFogDensity * 0.8);
   if (uFloor > 0.5 && uFloor < 1.5) { outColor = vec4(0.0, 0.0, 0.0, vColor.a * (1.0 - r2) * (1.0 - r2)); return; }
+  if (uFloor > 2.5) { float soft = (1.0 - r2) * (1.0 - r2); outColor = vec4(vColor.rgb * uExposure, vColor.a * soft * fade); return; }
   if (uFloor > 1.5) { float r = sqrt(r2); float ring = smoothstep(0.55, 0.8, r) * (1.0 - smoothstep(0.85, 1.0, r)); outColor = vec4(vColor.rgb * (ring + 0.25 * (1.0 - r2)) * vColor.a * uExposure, 0.0); return; }
   float soft = exp(-r2 * 3.2) + 0.6 * exp(-r2 * 18.0);
   outColor = vec4(vColor.rgb * soft * vColor.a * uExposure * fade, 0.0);
+}`;
+
+const GLOW_VS = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aColor;
+layout(location=2) in float aEdge;
+uniform mat4 uViewProj;
+out vec4 vColor; out float vEdge; out vec3 vWorld;
+void main() { vColor = aColor; vEdge = aEdge; vWorld = aPos; gl_Position = uViewProj * vec4(aPos, 1.0); }`;
+
+const GLOW_FS = `#version 300 es
+precision highp float;
+in vec4 vColor; in float vEdge; in vec3 vWorld;
+uniform float uExposure, uFogDensity;
+uniform vec3 uEye;
+out vec4 outColor;
+void main() {
+  float f = pow(max(0.0, 1.0 - vEdge * vEdge), 1.5);
+  float fade = exp(-length(vWorld - uEye) * uFogDensity * 0.6);
+  outColor = vec4(vColor.rgb * vColor.a * f * uExposure * fade, 0.0);
 }`;
 
 const POST_VS = `#version 300 es
@@ -352,6 +373,9 @@ export class Renderer {
   private sprite: Program;
   private depthInst: Program;
   private depthMesh: Program;
+  private glow: Program;
+  private glowVao: WebGLVertexArrayObject;
+  private glowBuffer: WebGLBuffer;
   private bright: Program | null = null;
   private blur: Program | null = null;
   private composite: Program | null = null;
@@ -393,6 +417,15 @@ export class Renderer {
     this.sprite = this.program(SPRITE_VS, SPRITE_FS);
     this.depthInst = this.program(DEPTH_INST_VS, DEPTH_FS);
     this.depthMesh = this.program(DEPTH_MESH_VS, DEPTH_FS);
+    this.glow = this.program(GLOW_VS, GLOW_FS);
+    this.glowBuffer = gl.createBuffer()!;
+    this.glowVao = gl.createVertexArray()!;
+    gl.bindVertexArray(this.glowVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.glowBuffer);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 28);
+    gl.bindVertexArray(null);
     const cubeData = cube(), sphereData = sphere();
     this.cubeCount = cubeData.length / 6; this.sphereCount = sphereData.length / 6;
     this.instBuffers = [gl.createBuffer()!, gl.createBuffer()!];
@@ -720,8 +753,28 @@ export class Renderer {
     gl.disable(gl.CULL_FACE);
   }
 
-  /** Camera-facing glowing sprites (mode 0, additive), dark blob shadows on the floor (1) or glowing floor rings (2). */
-  drawSprites(sprites: Sprite[], right: Vec3, up: Vec3, floor: 0 | 1 | 2, exposure: number, eye: Vec3, fogDensity: number) {
+  /** Additive glowing geometry (ribbons, beams, rings, domes): position, rgba, edge (0 centre, 1 rim) per vertex. */
+  drawGlow(data: Float32Array, exposure: number, eye: Vec3, fogDensity: number) {
+    if (data.length === 0) return;
+    const gl = this.gl, p = this.glow;
+    gl.useProgram(p.prog);
+    gl.uniformMatrix4fv(p.u.uViewProj, false, this.viewProj);
+    gl.uniform1f(p.u.uExposure, exposure); gl.uniform3fv(p.u.uEye, eye); gl.uniform1f(p.u.uFogDensity, fogDensity);
+    gl.bindVertexArray(this.glowVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.glowBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.drawArrays(gl.TRIANGLES, 0, data.length / 8);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+  }
+
+  /** Camera-facing glowing sprites (mode 0, additive), dark blob shadows on the floor (1), glowing floor rings (2) or soft smoke (3). */
+  drawSprites(sprites: Sprite[], right: Vec3, up: Vec3, floor: 0 | 1 | 2 | 3, exposure: number, eye: Vec3, fogDensity: number) {
     if (sprites.length === 0) return;
     const gl = this.gl, p = this.sprite;
     const n = Math.min(sprites.length, this.spriteData.length / 8);
@@ -739,7 +792,7 @@ export class Renderer {
     gl.bufferData(gl.ARRAY_BUFFER, this.spriteData.subarray(0, n * 8), gl.DYNAMIC_DRAW);
     gl.enable(gl.BLEND);
     gl.depthMask(false);
-    if (floor === 1) gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    if (floor === 1 || floor === 3) gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     else gl.blendFunc(gl.ONE, gl.ONE);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, n);
     gl.depthMask(true);

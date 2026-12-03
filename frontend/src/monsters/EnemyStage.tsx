@@ -4,7 +4,7 @@ import { isThemeId } from "../music/cue";
 import { elementFor, type Element } from "../fx/elements";
 import { FxLayer } from "../fx/FxLayer";
 import { DURATIONS, type FxInstance, type FxKind } from "../fx/render";
-import { eventKeys, planRound, type Cue } from "./choreography";
+import { eventKeys, planRound, TIMING, type Cue } from "./choreography";
 import { EnemySprite, type SeqCue } from "./EnemySprite";
 import { enemyX, spriteScale, STAGE_FLOOR_Y } from "./layout";
 import { useReducedMotion } from "./hooks";
@@ -14,6 +14,8 @@ import type { EventLike, StageEnemy, StageView } from "./types";
 import type { Skill } from "../combatAbilities";
 import { selfMoveIn, SELF_LEAD_MS, type SelfMove } from "../run/selfMoves";
 import { useLiveBridge } from "../world3d/bridge";
+import { anticipationMs, isPartySignature, signatureFor, SOUND_OF } from "../world3d/signatures";
+import { playSkillSound } from "../audio";
 import "./monsters.css";
 
 /** Where the party is, as seen from each composition: the point enemy attacks land on and player effects start from. */
@@ -152,14 +154,19 @@ export function EnemyStage({ view, enemies, events, target, onTarget, onPartyImp
         if (own?.kind === "spell") { const named = elementFor(undefined, (own.skill.split(".")[1] ?? "").replace(/-/g, " "), undefined); el = named === "physical" ? "arcane" : named; }
         const from = own?.kind === "spell" ? selfRef.current!.palm : { x: party.x, y: party.y - 60 };
         const p = own ? own.rank : 1;
-        sfx(el === "physical" ? "impact" : "magic", cue.enemyId);
-        if (cue.via === "thorns") spawn("spark", "physical", c.x, c.y);
+        // A skill's hit sounds like that skill, louder and richer by rank (ADR 0046); other hits keep the theme's sound.
+        if (cue.skill && cue.via !== "thorns") playSkillSound(SOUND_OF[signatureFor(cue.skill).kind], "impact", cue.rank ?? 1);
+        else sfx(el === "physical" ? "impact" : "magic", cue.enemyId);
+        // In 3D the skill's signature (announced when the round was planned) draws this hit.
+        const signed = Boolean(liveRef.current && cue.skill && cue.via !== "thorns" && !latest.current.reduced);
+        if (signed) { /* drawn by the 3D world */ }
+        else if (cue.via === "thorns") spawn("spark", "physical", c.x, c.y);
         else if (el === "physical") spawn("slash", "physical", c.x, c.y, undefined, undefined, p);
         else if (el === "shock") spawn("zap", el, from.x, from.y, c.x, c.y, p);
         else spawn("bolt", el, from.x, from.y, c.x, c.y, p);
         // Ranks III and V look grander: a burst in the skill's colour, then a shockwave (weapons) or ripple (spells).
-        if (own && p >= 3) spawn("spark", el, c.x - 24, c.y + 18, undefined, undefined, p);
-        if (own && p >= 5) spawn(el === "physical" ? "impact" : "wave", el, c.x, c.y + (el === "physical" ? 40 : 0), undefined, undefined, p);
+        if (own && p >= 3 && !signed) spawn("spark", el, c.x - 24, c.y + 18, undefined, undefined, p);
+        if (own && p >= 5 && !signed) spawn(el === "physical" ? "impact" : "wave", el, c.x, c.y + (el === "physical" ? 40 : 0), undefined, undefined, p);
         if (own) selfRef.current!.onCue({ type: "land", move: own, x: c.x, y: c.y, el, critical: cue.critical });
         if (cue.amount > 0) popup(c.x + c.side * 0.6, c.top + 50, cue.critical ? "CRIT! " + cue.amount : String(cue.amount), cue.critical ? "#ffd166" : "#ffffff", Boolean(cue.critical));
         break;
@@ -272,7 +279,34 @@ export function EnemyStage({ view, enemies, events, target, onTarget, onPartyImp
     const own = selfRef.current ? selfMoveIn(fresh, selfRef.current.id, selfRef.current.skills) : null;
     selfMove.current = own;
     if (own) selfRef.current!.onCue({ type: "begin", move: own });
-    const plan = planRound(fresh, enemies, dead.current!, own?.damaging && !reduced ? SELF_LEAD_MS : 0);
+    // In 3D, a round whose skills need flight time (a meteor falling, an arrow in the air) starts its hits a little
+    // later, so each projectile can leave before the round and land with its damage (ADR 0046).
+    const bridge = liveRef.current;
+    let lead = own?.damaging && !reduced ? SELF_LEAD_MS : 0;
+    if (bridge && !reduced) for (const event of fresh) if (event.skill && event.effect === "damage" && event.targetType === "enemy") lead = Math.max(lead, anticipationMs(signatureFor(event.skill), event.rank ?? 1));
+    const plan = planRound(fresh, enemies, dead.current!, lead);
+    const start = performance.now(), previousHit = new Map<string, string>();
+    if (bridge && !reduced) for (const entry of plan) {
+      const cue = entry.cue;
+      if (cue.type !== "hit" || !cue.skill || cue.via === "thorns" || cue.via === "skill_echo") continue;
+      const chainKey = (cue.actorId ?? "") + "|" + cue.skill;
+      bridge.skill({ skill: cue.skill, rank: cue.rank ?? 1, at: start + entry.at, actorId: cue.actorId, enemyId: cue.enemyId, previousEnemyId: previousHit.get(chainKey), critical: cue.critical });
+      previousHit.set(chainKey, cue.enemyId);
+    }
+    // Skills cast on the party (shields, heals, banners) have no hit to ride on: they play when their actor's turn
+    // comes, with their own sound, in both views; in 3D with their signature too.
+    const casts = new Set<string>();
+    let castIndex = 0;
+    for (const event of fresh) {
+      if (!event.skill || event.kind === "skill_rank" || (event.effect === "damage" && event.targetType === "enemy")) continue;
+      const sig = signatureFor(event.skill);
+      const key = (event.actorId ?? "") + "|" + event.skill;
+      if (!isPartySignature(sig) || casts.has(key)) continue;
+      casts.add(key);
+      const at = lead + castIndex++ * TIMING.playerStep, rank = event.rank ?? 1;
+      if (bridge && !reduced) bridge.skill({ skill: event.skill, rank, at: start + at, actorId: event.actorId, playerId: event.targetType === "player" ? event.targetId : undefined });
+      timers.current.push(window.setTimeout(() => playSkillSound(SOUND_OF[sig.kind], "impact", rank), reduced ? 0 : at));
+    }
     for (const entry of plan) {
       if (entry.cue.type === "defeat") dead.current!.add(entry.cue.enemyId);
       timers.current.push(window.setTimeout(() => handleCue(entry.cue), reduced ? Math.min(entry.at, 400) : entry.at));

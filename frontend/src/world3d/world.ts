@@ -17,6 +17,10 @@ import { ParticleSystem, type Axes } from "./particles.ts";
 import { blendPose, clipFrame, clipProgress, poseAt, withLife, type ClipState } from "./poses.ts";
 import { Renderer, type Lighting, type Sprite } from "./renderer.ts";
 import { buildRoom, ROOM, type RoomMesh } from "./room.ts";
+import { SkillEffects } from "./skillfx.ts";
+import { anticipationMs, signatureFor } from "./signatures.ts";
+import type { SkillCue } from "./bridge.ts";
+import { playSkillSound } from "../audio";
 
 type ActorRuntime = {
   recorder: RigRecorder;
@@ -63,6 +67,7 @@ function rigModel(foot: Vec3, yaw: number, tilt: number, k: number, ax: number, 
   return m;
 }
 
+const add3 = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const apply = (m: Mat4, x: number, y: number, z: number): Vec3 => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
 
 /** A clip-space zoom of `zoom` about NDC point (fx, fy) - the same as scaling the 2D overlay about that point. */
@@ -97,10 +102,22 @@ export class World {
   pixelRatio = Math.min(2, window.devicePixelRatio || 1);
   failed = false;
   private lowPower = false;
+  private skillFx: SkillEffects;
+  private hitstopUntil = 0;
+  private lastLayout = new Map<string, Layout>();
+  private pendingSkills: SkillCue[] = [];
+  private identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
   constructor(private canvas: HTMLCanvasElement, private bridge: SceneBridge) {
     this.renderer = new Renderer(canvas);
     this.view = bridge.view;
+    this.skillFx = new SkillEffects(this.particles, {
+      shake: (strength) => this.shakes.push({ at: performance.now(), strength }),
+      beat: (at, zoom, ms) => { if (!this.walk) this.beats.push({ at: performance.now(), dur: ms, ...project(REST_CAMERA[this.view], at), zoom }); },
+      hitstop: (ms) => { this.hitstopUntil = Math.max(this.hitstopUntil, performance.now() + ms); },
+      // Impacts are sounded by the combat stage in both views; the 3D world adds the sound of a skill leaving.
+      sound: (kind, phase, rank) => { if (phase === "cast") playSkillSound(kind, "cast", rank); },
+    });
     bridge.supports = (id) => creatureRig(id) !== null;
   }
 
@@ -236,6 +253,7 @@ export class World {
     this.renderer.setStatic("room", this.room.mesh);
     this.renderer.setStatic("casters", this.room.casters);
     this.particles.clear();
+    this.skillFx.clear();
     this.beats = [];
     if (!first && !this.bridge.reduced) {
       const boss = r.kind === "boss";
@@ -291,7 +309,7 @@ export class World {
     this.last = now;
     this.trackPerformance(dt);
     const bridge = this.bridge, reduced = bridge.reduced;
-    if (bridge.view !== this.view) { this.view = bridge.view; this.dipAt = now; this.particles.clear(); this.beats = []; }
+    if (bridge.view !== this.view) { this.view = bridge.view; this.dipAt = now; this.particles.clear(); this.skillFx.clear(); this.beats = []; }
     this.setRoom(now);
     const view = this.view, rest = REST_CAMERA[view];
     const walk = this.walkCamera(rest, now);
@@ -363,7 +381,7 @@ export class World {
       const model = rigModel(footAt, yaw, tilt, k, rig.size / 2, rig.size - 3);
       const height = (frame.bounds.maxY - floorUp) * k;
       layout.set(enemy.id, { foot, k, height, enemy });
-      drawList.push({ model, frame, flash: [1, 1, 1, hit * 0.7], dp, k });
+      drawList.push({ model, frame, flash: [1, 1, 1, hit * 0.45], dp, k });
       if (dp < 1) shadows.push({ p: [foot[0], 0.02, foot[2]], size: Math.max(0.5, (frame.bounds.maxX - frame.bounds.minX) * k * 0.5) * (1 - Math.min(1, lift / 5) * 0.6), color: [0, 0, 0], alpha: 0.45 * (1 - dp) });
       if (enemy.telegraph !== "none" && dp === 0 && lift === 0) {
         const pulse = reduced ? 1 : 0.75 + 0.25 * Math.sin(now / 140);
@@ -391,8 +409,14 @@ export class World {
 
     // Effects from the combat stage, and the camera leaning into them.
     for (const fx of bridge.fxQueue.splice(0)) this.spawnFx(fx, rest, layout, this.axes(cam), now);
+    if (layout.size > 0) this.lastLayout = layout;
+    this.pendingSkills.push(...bridge.skillQueue.splice(0));
+    this.pendingSkills = this.pendingSkills.filter((cue) => !this.startSkill(cue, rest, now));
     this.torchFlames(dt, room, reduced, now);
-    if (!reduced) this.particles.update(dt);
+    // Hit-stop: on a big blow the sparks and debris hang in the air for a moment.
+    const fxDt = now < this.hitstopUntil ? dt * 0.12 : dt;
+    if (!reduced) this.particles.update(fxDt);
+    this.skillFx.update(now / 1000, fxDt, cam.eye, this.axes(cam));
 
     // The camera's zoom: combat beats, a lean toward the doorway with the most votes, and a slow drift.
     const zoom = this.zoom(now, view, reduced);
@@ -404,7 +428,7 @@ export class World {
 
     // Lights: the party's lantern (with shadows), effect flashes, lit doorways, and the flickering sconces.
     const lanternAt: Vec3 = walk.phase === "done" ? (view === "player" ? [-2.3, 3.4, 1.0] : [0.4, 4.4, 0.2]) : [cam.eye[0] - 1.4, cam.eye[1] + 1.4, cam.eye[2] + 0.4];
-    const lights: Lighting["lights"] = this.particles.lights.map((l) => ({ p: l.p, color: l.color, intensity: l.intensity * (1 - l.age / l.life) * 2.2 }));
+    const lights: Lighting["lights"] = this.particles.lights.map((l) => ({ p: l.p, color: l.color, intensity: Math.min(4, l.intensity * (1 - l.age / Math.max(1e-4, l.life)) * 1.1) }));
     const info = this.roomInfo;
     if (walk.phase !== "exit" && info?.exitsOpen && info.exits?.length) {
       const max = Math.max(1, ...Object.values(info.exitVotes ?? {}));
@@ -453,9 +477,60 @@ export class World {
       const life = p.age / p.life;
       glows.push({ p: p.p, size: Math.max(0.01, p.size + p.grow * p.age), color: p.color, alpha: p.alpha * (1 - life * life) });
     }
+    const sfx = this.skillFx;
+    if (sfx.solids.length > 0) r.drawRig(this.identity, new Float32Array(0), new Float32Array(0), sfx.solids.view(), lighting, [0, 0, 0, 0], 0, outlineColor);
+    r.drawSprites(sfx.decals, b.r, b.u, 1, exposure, cam.eye, lighting.fogDensity);
+    r.drawSprites(sfx.rings, b.r, b.u, 2, exposure, cam.eye, lighting.fogDensity);
+    r.drawSprites(sfx.smoke, b.r, b.u, 3, exposure, cam.eye, lighting.fogDensity);
+    r.drawGlow(sfx.glow.view(), exposure, cam.eye, lighting.fogDensity);
     r.drawSprites(glows, b.r, b.u, 0, exposure, cam.eye, lighting.fogDensity);
     r.end(room.accent);
     if (!bridge.ready) bridge.setReady(true);
+  }
+
+  /** Where an adventurer's skill leaves from: your own hand in first person, a teammate's side, or the hero's body. */
+  private actorOrigin(actorId: string | undefined, rest: Camera): Vec3 {
+    const heroes = this.bridge.heroes, index = Math.max(0, heroes.findIndex((h) => h.id === actorId));
+    if (this.view === "player") {
+      if (!actorId || actorId === this.bridge.selfId) return pointAtDepth(rest, 300, 492, 1.6);
+      const others = heroes.filter((h) => h.id !== this.bridge.selfId), i = Math.max(0, others.findIndex((h) => h.id === actorId));
+      return pointAtDepth(rest, i % 2 ? 1000 : 100, 560, 2.2);
+    }
+    return add3(this.heroFoot(index, heroes.length, rest), [0, 1.1, 0]);
+  }
+
+  private heroFoot(index: number, count: number, rest: Camera): Vec3 {
+    return floorPoint(rest, SCENE_W / 2 + (index - (Math.max(1, count) - 1) / 2) * 120, HERO_FEET_Y);
+  }
+
+  /** Starts a skill's signature once it is time (and its target's place is known); returns true when consumed. */
+  private startSkill(cue: SkillCue, rest: Camera, now: number): boolean {
+    const sig = signatureFor(cue.skill), lead = anticipationMs(sig, cue.rank);
+    if (now < cue.at - lead - 50) return false;
+    if (now > cue.at + 400) return true;
+    const from = this.actorOrigin(cue.actorId, rest), seed = Math.floor(cue.at) % 100000;
+    if (sig.scope === "target") {
+      const target = cue.enemyId ? this.lastLayout.get(cue.enemyId) : undefined;
+      if (!target) return true;
+      const centre: Vec3 = [target.foot[0], Math.max(0.5, target.height * 0.55), target.foot[2]];
+      const previous = cue.previousEnemyId ? this.lastLayout.get(cue.previousEnemyId) : undefined;
+      const chainFrom: Vec3 | undefined = previous ? [previous.foot[0], Math.max(0.5, previous.height * 0.55), previous.foot[2]] : undefined;
+      this.skillFx.start({ sig, rank: cue.rank, impactAt: cue.at / 1000, lead: lead / 1000, from, to: centre, ground: target.foot, chainFrom, critical: cue.critical, firstPerson: false, seed });
+      return true;
+    }
+    // Party casts: in first person, your own, the party's, or one aimed at you appears before your eyes; a
+    // teammate's private shield does not. In the cast view it plays on the hero (or the whole party).
+    const self = this.bridge.selfId, heroes = this.bridge.heroes;
+    if (this.view === "player") {
+      const mine = sig.scope === "party" || (sig.scope === "self" && (!cue.actorId || cue.actorId === self)) || (sig.scope === "ally" && (cue.playerId ?? cue.actorId) === self);
+      if (!mine) return true;
+      this.skillFx.start({ sig, rank: cue.rank, impactAt: cue.at / 1000, lead: lead / 1000, from, to: from, ground: [0, 0, 0], firstPerson: true, seed });
+      return true;
+    }
+    const who = sig.scope === "ally" ? cue.playerId ?? cue.actorId : cue.actorId;
+    const ground = sig.scope === "party" ? this.heroFoot((heroes.length - 1) / 2, heroes.length, rest) : this.heroFoot(Math.max(0, heroes.findIndex((h) => h.id === who)), heroes.length, rest);
+    this.skillFx.start({ sig, rank: cue.rank, impactAt: cue.at / 1000, lead: lead / 1000, from, to: add3(ground, [0, 1, 0]), ground, firstPerson: false, seed });
+    return true;
   }
 
   private axes(cam: Camera): Axes {
