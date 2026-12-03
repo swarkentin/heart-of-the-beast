@@ -47,6 +47,7 @@ export function Scene({ view, roomId, roomName, backdrop, props, keeper, sales, 
     bridge.reduced = reduced;
     bridge.room = { id: roomId, themeId: backdrop.themeId || "catacombs", kind: backdrop.kind, exits, exitsOpen, exitVotes, myExit };
     bridge.overlay = art.current;
+    bridge.selfId = player?.id ?? "";
     bridge.heroes = party.map(member => ({ id: member.id, classId: member.classId, tier: member.skin?.tier ?? 3, variant: member.skin?.variant ?? "heraldic", alive: member.alive }));
   }
   // A short, stepped screen shake for crunchy hits and blocks. Animated in place so nothing in the scene remounts.

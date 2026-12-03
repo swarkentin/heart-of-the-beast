@@ -10,6 +10,7 @@ import type { BackdropKind } from "../scenes/backdrop";
 import { useGraphicsMode } from "./graphics";
 import { themeDef } from "./catalog";
 import { themes } from "../../../scripts/pixel-art/themes/index.mjs";
+import { isPartySignature, SIGNATURES } from "./signatures";
 import "../styles.css";
 import "../lobby.css";
 import "../run/run.css";
@@ -37,6 +38,9 @@ export function ScenePreview() {
   const [votes, setVotes] = useState<Record<string, number>>({});
   const [myExit, setMyExit] = useState<string | undefined>();
   const [ambush, setAmbush] = useState(false);
+  const [skill, setSkill] = useState("arcanist.meteor");
+  const [rank, setRank] = useState(1);
+  const [allEnemies, setAllEnemies] = useState(true);
   const [events, setEvents] = useState<ApiCombatEvent[]>([]);
   const [hp, setHp] = useState<Record<string, number>>({});
   const [target, setTarget] = useState("e0");
@@ -77,6 +81,17 @@ export function ScenePreview() {
     push(list);
   };
   const reset = () => { setHp({}); setEvents([]); };
+  /** Casts the chosen skill as the first-person player, at the chosen rank, through the real combat events. */
+  const cast = () => {
+    const sig = SIGNATURES[skill];
+    if (sig && isPartySignature(sig)) {
+      push([{ kind: "skill_guard", message: `Adventurer uses ${skill}.`, effect: "block", targetType: "player", targetId: "p0", amount: 3, actorId: "p0", skill, rank }]);
+      return;
+    }
+    const targets = allEnemies ? living : living.filter((e) => e.id === target).slice(0, 1);
+    setHp((all) => ({ ...all, ...Object.fromEntries(targets.map((e) => [e.id, Math.max(1, e.hp - 3)])) }));
+    push(targets.map((e) => ({ kind: "skill_attack", message: `Adventurer hits ${e.name} for 3.`, effect: "damage", targetType: "enemy", targetId: e.id, amount: 3, actorId: "p0", skill, rank, critical: rank >= 5 })));
+  };
   const go = (i: number) => { setRoomId(exits[i].destination); setVotes({}); setMyExit(undefined); setExitsOpen(false); reset(); };
   const vote = (id: string) => { setMyExit(id); setVotes((all) => ({ ...all, [id]: (all[id] ?? 0) + 1 })); };
 
@@ -95,6 +110,10 @@ export function ScenePreview() {
       <button type="button" onClick={() => enemyAttack(false)}>enemies attack</button>
       <button type="button" onClick={() => enemyAttack(true)}>party-wide</button>
       <button type="button" onClick={() => hit(target, 999)}>defeat target</button>
+      <select value={skill} onChange={(e) => setSkill(e.target.value)}>{Object.keys(SIGNATURES).map((id) => <option key={id} value={id}>{id}</option>)}</select>
+      <label>rank <input type="number" min={1} max={5} value={rank} onChange={(e) => setRank(Number(e.target.value))} style={{ width: 36 }} /></label>
+      <label><input type="checkbox" checked={allEnemies} onChange={(e) => setAllEnemies(e.target.checked)} /> all foes</label>
+      <button type="button" onClick={cast}>cast skill</button>
       <label><input type="checkbox" checked={ambush} onChange={(e) => setAmbush(e.target.checked)} /> ambush</label>
       <label>exits <input type="number" min={1} max={3} value={exitCount} onChange={(e) => setExitCount(Number(e.target.value))} style={{ width: 36 }} /></label>
       <button type="button" onClick={() => setExitsOpen(!exitsOpen)}>exits open: {exitsOpen ? "yes" : "no"}</button>

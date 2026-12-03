@@ -40,6 +40,24 @@ export type Room3D = {
   myExit?: string;
 };
 
+/**
+ * A skill's signature (ADR 0046), announced when the round is planned: a hit on an enemy lands at `at`
+ * (performance.now() ms), so a meteor or an arrow can leave early and arrive with the damage; a cast on the party
+ * (a shield, a heal) happens at `at`.
+ */
+export type SkillCue = {
+  skill: string;
+  rank: number;
+  at: number;
+  actorId?: string;
+  /** The enemy hit, and the one hit before it by the same skill (chain lightning jumps from it). */
+  enemyId?: string;
+  previousEnemyId?: string;
+  /** The ally a cast is aimed at. */
+  playerId?: string;
+  critical?: boolean;
+};
+
 export type Fx3D = { kind: FxKind; el: Element; x: number; y: number; x2?: number; y2?: number; dur: number; p: number };
 
 export class SceneBridge {
@@ -48,6 +66,9 @@ export class SceneBridge {
   enemies = new Map<string, Enemy3D>();
   heroes: Hero3D[] = [];
   fxQueue: Fx3D[] = [];
+  skillQueue: SkillCue[] = [];
+  /** The first-person player, so their own skills leave from their hand. */
+  selfId = "";
   shakes: number[] = [];
   reduced = false;
   /** The scene's SVG overlay, which the 3D camera's zoom is mirrored onto so nameplates stay on the bodies. */
@@ -74,6 +95,7 @@ export class SceneBridge {
   }
   removeEnemy(id: string) { this.enemies.delete(id); }
   fx(item: Fx3D) { if (this.readyFlag) this.fxQueue.push(item); }
+  skill(item: SkillCue) { if (this.readyFlag) this.skillQueue.push(item); }
   shake(strength: number) { if (this.readyFlag) this.shakes.push(strength); }
 }
 
